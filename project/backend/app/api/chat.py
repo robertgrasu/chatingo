@@ -74,7 +74,7 @@ async def chat(request: ChatRequest, db: Session = Depends(get_db)):
     )
     db.add(user_msg)
 
-    result = generate_response(request.message)
+    result = generate_response(request.message, bot_id=request.bot_id)
 
     assistant_msg = Message(
         conversation_id=conversation.id,
