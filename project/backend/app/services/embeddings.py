@@ -30,6 +30,7 @@ def add_chunks(
     document_id: str,
     category_id: str,
     filename: str,
+    bot_id: str = "bot_123",
 ) -> int:
     collection = get_collection()
 
@@ -50,6 +51,7 @@ def add_chunks(
                 "category_id": category_id,
                 "filename": filename,
                 "chunk_index": i,
+                "bot_id": bot_id,
             }
         )
         documents.append(chunk)
@@ -65,7 +67,7 @@ def add_chunks(
     return len(ids)
 
 
-def search_similar(query: str, top_k: int = 3) -> list[dict]:
+def search_similar(query: str, top_k: int = 3, bot_id: str = None) -> list[dict]:
     collection = get_collection()
 
     if collection.count() == 0:
@@ -73,11 +75,14 @@ def search_similar(query: str, top_k: int = 3) -> list[dict]:
 
     query_embedding = get_embedding(query)
 
+    where_filter = {"bot_id": bot_id} if bot_id else None
+
     # Chroma can't return more results than the collection holds
     results = collection.query(
         query_embeddings=[query_embedding],
         n_results=min(top_k, collection.count()),
         include=["documents", "metadatas", "distances"],
+        where=where_filter,
     )
 
     matches = []
@@ -104,3 +109,28 @@ def delete_document_chunks(document_id: str):
 
     if results["ids"]:
         collection.delete(ids=results["ids"])
+
+
+def delete_bot_chunks(bot_id: str):
+    collection = get_collection()
+    results = collection.get(where={"bot_id": bot_id})
+    if results["ids"]:
+        collection.delete(ids=results["ids"])
+
+
+def migrate_chunks_add_bot_id(default_bot_id: str = "bot_123"):
+    """Backfills bot_id on chunks stored before multi-bot support existed."""
+    collection = get_collection()
+    if collection.count() == 0:
+        return 0
+    all_items = collection.get(include=["metadatas"])
+    ids_to_update = []
+    metadatas_to_update = []
+    for i, meta in enumerate(all_items["metadatas"]):
+        if "bot_id" not in meta:
+            meta["bot_id"] = default_bot_id
+            ids_to_update.append(all_items["ids"][i])
+            metadatas_to_update.append(meta)
+    if ids_to_update:
+        collection.update(ids=ids_to_update, metadatas=metadatas_to_update)
+    return len(ids_to_update)
