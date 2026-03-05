@@ -39,6 +39,16 @@ export default function InputBox({
   const handleImageSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) { e.target.value = ''; return; }
+
+    // Reject double extensions such as payload.exe.jpg
+    if (file.name.split('.').length > 2) { e.target.value = ''; return; }
+
+    // Checked here so a huge file is never base64-encoded in the tab
+    if (file.size > 5 * 1024 * 1024) { e.target.value = ''; return; }
+
     const reader = new FileReader();
     reader.onload = (ev) => {
       setImage({ dataUrl: ev.target.result, name: file.name });

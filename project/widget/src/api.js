@@ -1,9 +1,13 @@
 const getConfig = () => window.chatbotConfig || {};
 
+// 128 random bits from crypto, so session ids can't be guessed
+// Kept in memory only, so a page reload starts a new conversation
 let _sessionId = null;
 export function getSessionId() {
   if (!_sessionId) {
-    _sessionId = 'sess_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const arr = new Uint8Array(16);
+    crypto.getRandomValues(arr);
+    _sessionId = 'sess_' + Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
   }
   return _sessionId;
 }
