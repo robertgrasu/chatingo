@@ -53,7 +53,6 @@ export default function Integration() {
       <PageHeader
         title="Integration"
         subtitle="Adauga chatbot-ul pe orice site web in 3 pasi simpli."
-        breadcrumbs={[{ label: 'Integration' }]}
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
