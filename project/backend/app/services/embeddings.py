@@ -90,7 +90,8 @@ def search_similar(query: str, top_k: int = 3, bot_id: str = None) -> list[dict]
         distance = results["distances"][0][i]
         # Chroma returns cosine distance (0 is identical, 2 is opposite), so flip it into a similarity score
         similarity = 1 - distance
-        if similarity >= 0.2:
+        # Below this the chunk is usually unrelated and only confuses the model
+        if similarity >= 0.35:
             matches.append(
                 {
                     "text": results["documents"][0][i],
