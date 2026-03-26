@@ -28,7 +28,7 @@ export function NotificationProvider({ children }) {
           read: n.read,
           reference_id: n.reference_id,
           // The backend sends UTC without the Z suffix
-          time: new Date(n.created_at).getTime(),
+          time: new Date(n.created_at && !String(n.created_at).endsWith('Z') ? n.created_at + 'Z' : n.created_at).getTime(),
         }))
       );
       setUnreadCount(data.unread_count);
