@@ -94,12 +94,14 @@ class BotConfig(Base):
     language = Column(String(10), default="auto")
     enable_live_chat = Column(Boolean, default=False)
     allowed_domains = Column(Text, nullable=True)  # JSON list like '["example.com", "*.example.com"]'
+    owner_id = Column(String, ForeignKey("admin_users.id"), nullable=True, index=True)
     created_at = Column(
         DateTime, default=lambda: datetime.now(timezone.utc), nullable=False
     )
 
 
 class Conversation(Base):
+    """status goes bot, waiting, live, closed. operator_id is set once an operator takes over."""
     __tablename__ = "conversations"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -171,6 +173,7 @@ class Notification(Base):
 
 
 class AdminUser(Base):
+    """Admin panel account. Accounts created by a teammate get team_owner_id and see the team's bots."""
     __tablename__ = "admin_users"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -184,9 +187,11 @@ class AdminUser(Base):
     last_login = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
     refresh_token = Column(String(255), nullable=True)
+    team_owner_id = Column(String, ForeignKey("admin_users.id"), nullable=True)
 
 
 class ContactSubmission(Base):
+    """Message left through the widget's contact form when no operator is online."""
     __tablename__ = "contact_submissions"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -220,10 +225,12 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db():
+    """Creates tables, applies the column migrations below and seeds the default bot and admin."""
     Base.metadata.create_all(bind=engine)
 
     # create_all() never alters existing tables, so new columns are added by hand
     from sqlalchemy import text
+    # Every statement uses IF NOT EXISTS, so this is safe on every startup
     with engine.connect() as conn:
         try:
             conn.execute(text(
@@ -326,7 +333,15 @@ def init_db():
             conn.execute(text(
                 "ALTER TABLE bot_configs ADD COLUMN IF NOT EXISTS allowed_domains TEXT"
             ))
+            # Team ownership
+            conn.execute(text(
+                "ALTER TABLE bot_configs ADD COLUMN IF NOT EXISTS owner_id VARCHAR REFERENCES admin_users(id)"
+            ))
+            conn.execute(text(
+                "ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS team_owner_id VARCHAR REFERENCES admin_users(id)"
+            ))
             conn.commit()
+        # A failed migration shouldn't keep the app from starting
         except Exception:
             pass
 
@@ -364,6 +379,20 @@ def init_db():
             print(f"  Password: {default_password}")
             print("  CHANGE THIS PASSWORD IMMEDIATELY!")
             print("=" * 60)
+
+        # Bots created before team ownership go to the oldest admin, otherwise nobody could see them
+        orphan_bots = db.query(BotConfig).filter(BotConfig.owner_id.is_(None)).all()
+        if orphan_bots:
+            primary_admin = (
+                db.query(AdminUser)
+                .filter(AdminUser.role == "admin")
+                .order_by(AdminUser.created_at.asc())
+                .first()
+            )
+            if primary_admin:
+                for bot in orphan_bots:
+                    bot.owner_id = primary_admin.id
+                db.commit()
     finally:
         db.close()
 
