@@ -42,7 +42,7 @@ class UserDetailResponse(BaseModel):
 
 class UserCreateRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=50)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=4, max_length=128)  # 4 for demo accounts, the panel asks for 6 otherwise
     email: str | None = Field(None, max_length=200)
     role: str = Field("admin", max_length=20)
 
@@ -60,7 +60,7 @@ class ProfileUpdateRequest(BaseModel):
 
 
 class AdminResetPasswordRequest(BaseModel):
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=4, max_length=128)  # 4 for demo accounts, the panel asks for 6 otherwise
 
 
 # --- Chat ---
