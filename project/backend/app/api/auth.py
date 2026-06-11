@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.models.database import AdminUser, get_db
+from app.models.database import AdminUser, OperatorStatus, get_db
 from app.models.schemas import (
     AdminResetPasswordRequest,
     ChangePasswordRequest,
@@ -17,6 +17,7 @@ from app.models.schemas import (
     UserUpdateRequest,
 )
 from app.rate_limiter import limiter
+from app.services.ownership import team_root_id
 from app.services.auth import (
     _hash_refresh_token,
     create_access_token,
@@ -212,6 +213,8 @@ async def create_user(
         password_hash=hash_password(data.password),
         email=data.email,
         role=data.role,
+        # New accounts join the creator's team. Demo accounts stay outside teams because they can read every bot
+        team_owner_id=team_root_id(admin) if data.role != "demo" else None,
     )
     db.add(user)
     db.commit()
@@ -291,6 +294,8 @@ async def delete_user(
     if not user:
         raise HTTPException(status_code=404, detail="Utilizator negasit")
 
+    # OperatorStatus references the user, so it has to be deleted first
+    db.query(OperatorStatus).filter(OperatorStatus.admin_user_id == user_id).delete()
     db.delete(user)
     db.commit()
     return {"status": "deleted"}
