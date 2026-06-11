@@ -46,6 +46,7 @@ from app.models.schemas import (
 )
 from app.services.auth import get_current_admin
 from app.services.embeddings import add_chunks, delete_bot_chunks, delete_document_chunks
+from app.services.ownership import ensure_bot_accessible, get_owned_bot, owned_bot_ids, team_root_id
 from app.utils.text_splitter import split_text
 
 MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -58,7 +59,10 @@ router = APIRouter(prefix="/admin")
 
 @router.get("/bots", response_model=BotListResponse)
 async def list_bots(db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    bots = db.query(BotConfig).order_by(BotConfig.created_at.desc()).all()
+    query = db.query(BotConfig)
+    if admin.role != "demo":
+        query = query.filter(BotConfig.owner_id == team_root_id(admin))
+    bots = query.order_by(BotConfig.created_at.desc()).all()
     result = []
     for bot in bots:
         doc_count = db.query(Document).filter(Document.bot_id == bot.bot_id).count()
@@ -84,6 +88,7 @@ async def create_bot(data: BotCreate, db: Session = Depends(get_db), admin: Admi
         bot_name=data.bot_name,
         welcome_message=data.welcome_message,
         primary_color=data.primary_color,
+        owner_id=team_root_id(admin),
     )
     db.add(config)
     db.commit()
@@ -92,9 +97,7 @@ async def create_bot(data: BotCreate, db: Session = Depends(get_db), admin: Admi
 
 @router.delete("/bots/{bot_id}")
 async def delete_bot(bot_id: str, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    config = db.query(BotConfig).filter(BotConfig.bot_id == bot_id).first()
-    if not config:
-        raise HTTPException(status_code=404, detail="Bot not found")
+    config = get_owned_bot(bot_id, db, admin)
 
     # Chroma being down shouldn't block removing the bot from the database
     try:
@@ -126,6 +129,7 @@ async def delete_bot(bot_id: str, db: Session = Depends(get_db), admin: AdminUse
 
 @router.get("/categories", response_model=list[CategoryResponse])
 async def list_categories(bot_id: str = "bot_123", db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    ensure_bot_accessible(bot_id, db, admin)
     categories = db.query(Category).filter(Category.bot_id == bot_id).all()
     result = []
     for cat in categories:
@@ -138,6 +142,7 @@ async def list_categories(bot_id: str = "bot_123", db: Session = Depends(get_db)
 
 @router.post("/categories", response_model=CategoryResponse)
 async def create_category(data: CategoryCreate, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+    ensure_bot_accessible(data.bot_id, db, admin)
     category = Category(name=data.name, bot_id=data.bot_id)
     db.add(category)
     db.commit()
@@ -152,6 +157,7 @@ async def update_category(
     category = db.query(Category).filter(Category.id == category_id).first()
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
+    ensure_bot_accessible(category.bot_id, db, admin)
     category.name = data.name
     db.commit()
     db.refresh(category)
@@ -168,6 +174,7 @@ async def delete_category(category_id: str, db: Session = Depends(get_db), admin
     category = db.query(Category).filter(Category.id == category_id).first()
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
+    ensure_bot_accessible(category.bot_id, db, admin)
 
     documents = (
         db.query(Document).filter(Document.category_id == category_id).all()
@@ -192,7 +199,16 @@ async def list_documents(
 ):
     query = db.query(Document)
     if bot_id:
+        ensure_bot_accessible(bot_id, db, admin)
         query = query.filter(Document.bot_id == bot_id)
+    elif category_id:
+        category = db.query(Category).filter(Category.id == category_id).first()
+        if category:
+            ensure_bot_accessible(category.bot_id, db, admin)
+    else:
+        ids = owned_bot_ids(db, admin)
+        if ids is not None:
+            query = query.filter(Document.bot_id.in_(ids))
     if category_id:
         query = query.filter(Document.category_id == category_id)
     documents = query.order_by(Document.created_at.desc()).all()
@@ -214,6 +230,7 @@ async def get_document(document_id: str, db: Session = Depends(get_db), admin: A
     doc = db.query(Document).filter(Document.id == document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    ensure_bot_accessible(doc.bot_id, db, admin)
     return DocumentDetail(
         id=doc.id,
         filename=doc.filename,
@@ -255,6 +272,8 @@ async def upload_document(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
+    ensure_bot_accessible(bot_id, db, admin)
+
     category = db.query(Category).filter(Category.id == category_id).first()
     if not category:
         raise HTTPException(status_code=404, detail="Category not found")
@@ -293,7 +312,7 @@ async def upload_document(
 
     elif ext == ".pdf":
         try:
-            from PyPDF2 import PdfReader
+            from pypdf import PdfReader
             reader = PdfReader(io.BytesIO(raw))
             pages = [page.extract_text() or "" for page in reader.pages]
             text = "\n\n".join(pages).strip()
@@ -309,6 +328,7 @@ async def upload_document(
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Eroare la citirea DOCX-ului: {str(e)}")
 
+    # Scanned PDFs have no text layer, so there is nothing to index
     if not text or not text.strip():
         raise HTTPException(status_code=400, detail="Nu s-a putut extrage text din fisier")
 
@@ -347,6 +367,7 @@ async def create_text_document(data: DocumentCreate, db: Session = Depends(get_d
         raise HTTPException(status_code=404, detail="Category not found")
 
     bot_id = category.bot_id or "bot_123"
+    ensure_bot_accessible(bot_id, db, admin)
     document_id = str(uuid.uuid4())
     document = Document(
         id=document_id,
@@ -378,6 +399,7 @@ async def update_document(
     doc = db.query(Document).filter(Document.id == document_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    ensure_bot_accessible(doc.bot_id, db, admin)
 
     content_changed = False
 
@@ -429,6 +451,7 @@ async def delete_document(document_id: str, db: Session = Depends(get_db), admin
     document = db.query(Document).filter(Document.id == document_id).first()
     if not document:
         raise HTTPException(status_code=404, detail="Document not found")
+    ensure_bot_accessible(document.bot_id, db, admin)
 
     try:
         delete_document_chunks(document_id)
@@ -458,7 +481,12 @@ async def list_conversations(
 
     query = db.query(Conversation)
     if bot_id:
+        ensure_bot_accessible(bot_id, db, admin)
         query = query.filter(Conversation.bot_id == bot_id)
+    else:
+        ids = owned_bot_ids(db, admin)
+        if ids is not None:
+            query = query.filter(Conversation.bot_id.in_(ids))
 
     # Escape LIKE wildcards so % and _ in a search match literally
     if search:
@@ -521,6 +549,7 @@ async def get_conversation(conversation_id: str, db: Session = Depends(get_db), 
     conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    ensure_bot_accessible(conv.bot_id, db, admin)
 
     messages = (
         db.query(Message)
@@ -553,6 +582,7 @@ async def delete_conversation(conversation_id: str, db: Session = Depends(get_db
     conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    ensure_bot_accessible(conv.bot_id, db, admin)
     db.delete(conv)
     db.commit()
     return {"status": "deleted"}
@@ -561,15 +591,20 @@ async def delete_conversation(conversation_id: str, db: Session = Depends(get_db
 @router.delete("/conversations")
 async def delete_all_conversations(bot_id: str | None = None, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     if bot_id:
-        conv_ids = [c.id for c in db.query(Conversation).filter(Conversation.bot_id == bot_id).all()]
-        count = len(conv_ids)
-        if conv_ids:
-            db.query(Message).filter(Message.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
-            db.query(Conversation).filter(Conversation.bot_id == bot_id).delete()
+        ensure_bot_accessible(bot_id, db, admin)
+        target_ids = [bot_id]
     else:
-        count = db.query(Conversation).count()
-        db.query(Message).delete()
-        db.query(Conversation).delete()
+        target_ids = owned_bot_ids(db, admin)  # None is only possible for demo users, who can't write
+
+    if target_ids is None:
+        conv_ids = [c.id for c in db.query(Conversation).all()]
+    else:
+        conv_ids = [c.id for c in db.query(Conversation).filter(Conversation.bot_id.in_(target_ids)).all()]
+
+    count = len(conv_ids)
+    if conv_ids:
+        db.query(Message).filter(Message.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
+        db.query(Conversation).filter(Conversation.id.in_(conv_ids)).delete(synchronize_session=False)
     db.commit()
     return {"status": "deleted", "count": count}
 
@@ -584,22 +619,28 @@ async def get_stats(bot_id: str | None = None, db: Session = Depends(get_db), ad
         hour=0, minute=0, second=0, microsecond=0
     )
 
+    if bot_id:
+        ensure_bot_accessible(bot_id, db, admin)
+        ids = [bot_id]
+    else:
+        ids = owned_bot_ids(db, admin)  # None means no restriction (demo role)
+
     conv_q = db.query(Conversation)
     doc_q = db.query(Document)
     cat_q = db.query(Category)
     fb_q = db.query(ConversationFeedback)
-    if bot_id:
-        conv_q = conv_q.filter(Conversation.bot_id == bot_id)
-        doc_q = doc_q.filter(Document.bot_id == bot_id)
-        cat_q = cat_q.filter(Category.bot_id == bot_id)
-        fb_q = fb_q.filter(ConversationFeedback.bot_id == bot_id)
+    if ids is not None:
+        conv_q = conv_q.filter(Conversation.bot_id.in_(ids))
+        doc_q = doc_q.filter(Document.bot_id.in_(ids))
+        cat_q = cat_q.filter(Category.bot_id.in_(ids))
+        fb_q = fb_q.filter(ConversationFeedback.bot_id.in_(ids))
 
     total_conversations = conv_q.count()
     total_documents = doc_q.count()
     total_categories = cat_q.count()
 
     # Messages have no bot_id, so they are filtered through their conversation
-    if bot_id:
+    if ids is not None:
         conv_ids = [c.id for c in conv_q.all()]
         # Message.id == None matches nothing, for teams without conversations
         msg_q = db.query(Message).filter(Message.conversation_id.in_(conv_ids)) if conv_ids else db.query(Message).filter(Message.id == None)
@@ -618,17 +659,17 @@ async def get_stats(bot_id: str | None = None, db: Session = Depends(get_db), ad
             Conversation.started_at >= day_start,
             Conversation.started_at < day_end,
         )
-        if bot_id:
-            day_conv_q = day_conv_q.filter(Conversation.bot_id == bot_id)
+        if ids is not None:
+            day_conv_q = day_conv_q.filter(Conversation.bot_id.in_(ids))
         day_convs = day_conv_q.count()
 
         day_msg_q = db.query(Message).filter(
             Message.created_at >= day_start,
             Message.created_at < day_end,
         )
-        if bot_id and conv_ids:
+        if ids is not None and conv_ids:
             day_msg_q = day_msg_q.filter(Message.conversation_id.in_(conv_ids))
-        elif bot_id:
+        elif ids is not None:
             day_msg_q = day_msg_q.filter(Message.id == None)
         day_msgs = day_msg_q.count()
 
@@ -643,8 +684,8 @@ async def get_stats(bot_id: str | None = None, db: Session = Depends(get_db), ad
     from sqlalchemy import func as sqlfunc
     total_ratings = fb_q.count()
     avg_q = db.query(sqlfunc.avg(ConversationFeedback.rating))
-    if bot_id:
-        avg_q = avg_q.filter(ConversationFeedback.bot_id == bot_id)
+    if ids is not None:
+        avg_q = avg_q.filter(ConversationFeedback.bot_id.in_(ids))
     avg_result = avg_q.scalar()
     average_rating = round(float(avg_result), 1) if avg_result else 0
 
@@ -654,8 +695,8 @@ async def get_stats(bot_id: str | None = None, db: Session = Depends(get_db), ad
             ConversationFeedback.rating,
             sqlfunc.count(ConversationFeedback.id),
         )
-        if bot_id:
-            dist_q = dist_q.filter(ConversationFeedback.bot_id == bot_id)
+        if ids is not None:
+            dist_q = dist_q.filter(ConversationFeedback.bot_id.in_(ids))
         dist_rows = dist_q.group_by(ConversationFeedback.rating).all()
         for r, c in dist_rows:
             rating_distribution[str(r)] = c
@@ -691,9 +732,15 @@ async def list_feedback(
     # Cap the page size so one request can't load the whole table
     per_page = max(1, min(per_page, 100))
 
-    query = db.query(ConversationFeedback)
     if bot_id:
-        query = query.filter(ConversationFeedback.bot_id == bot_id)
+        ensure_bot_accessible(bot_id, db, admin)
+        ids = [bot_id]
+    else:
+        ids = owned_bot_ids(db, admin)
+
+    query = db.query(ConversationFeedback)
+    if ids is not None:
+        query = query.filter(ConversationFeedback.bot_id.in_(ids))
 
     if rating_filter is not None and 1 <= rating_filter <= 5:
         query = query.filter(ConversationFeedback.rating == rating_filter)
@@ -748,12 +795,12 @@ async def list_feedback(
 
     # Totals ignore the rating filter but stay scoped to the bot
     agg_q = db.query(ConversationFeedback)
-    if bot_id:
-        agg_q = agg_q.filter(ConversationFeedback.bot_id == bot_id)
+    if ids is not None:
+        agg_q = agg_q.filter(ConversationFeedback.bot_id.in_(ids))
     all_total = agg_q.count()
     avg_q = db.query(sqlfunc.avg(ConversationFeedback.rating))
-    if bot_id:
-        avg_q = avg_q.filter(ConversationFeedback.bot_id == bot_id)
+    if ids is not None:
+        avg_q = avg_q.filter(ConversationFeedback.bot_id.in_(ids))
     avg_result = avg_q.scalar()
     average_rating = round(float(avg_result), 1) if avg_result else 0
 
@@ -763,8 +810,8 @@ async def list_feedback(
             ConversationFeedback.rating,
             sqlfunc.count(ConversationFeedback.id),
         )
-        if bot_id:
-            dist_q = dist_q.filter(ConversationFeedback.bot_id == bot_id)
+        if ids is not None:
+            dist_q = dist_q.filter(ConversationFeedback.bot_id.in_(ids))
         dist_rows = dist_q.group_by(ConversationFeedback.rating).all()
         for r, c in dist_rows:
             rating_distribution[str(r)] = c
@@ -790,6 +837,7 @@ async def delete_feedback(
     fb = db.query(ConversationFeedback).filter(ConversationFeedback.id == feedback_id).first()
     if not fb:
         raise HTTPException(status_code=404, detail="Feedback not found")
+    ensure_bot_accessible(fb.bot_id, db, admin)
     db.delete(fb)
     db.commit()
     return {"status": "deleted"}
@@ -817,16 +865,22 @@ async def list_notifications(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
-    query = db.query(Notification)
     if bot_id:
-        query = query.filter(Notification.bot_id == bot_id)
+        ensure_bot_accessible(bot_id, db, admin)
+        ids = [bot_id]
+    else:
+        ids = owned_bot_ids(db, admin)
+
+    query = db.query(Notification)
+    if ids is not None:
+        query = query.filter(Notification.bot_id.in_(ids))
     if read is not None:
         query = query.filter(Notification.read == read)
 
     total = query.count()
     unread_q = db.query(Notification).filter(Notification.read == False)
-    if bot_id:
-        unread_q = unread_q.filter(Notification.bot_id == bot_id)
+    if ids is not None:
+        unread_q = unread_q.filter(Notification.bot_id.in_(ids))
     unread_count = unread_q.count()
 
     notifs = query.order_by(Notification.created_at.desc()).limit(50).all()
@@ -859,13 +913,19 @@ async def mark_notifications_read(
     if data.all:
         query = db.query(Notification).filter(Notification.read == False)
         if bot_id:
+            ensure_bot_accessible(bot_id, db, admin)
             query = query.filter(Notification.bot_id == bot_id)
+        else:
+            ids = owned_bot_ids(db, admin)
+            if ids is not None:
+                query = query.filter(Notification.bot_id.in_(ids))
         count = query.update({Notification.read: True})
         db.commit()
         return {"status": "ok", "count": count}
     elif data.id:
         notif = db.query(Notification).filter(Notification.id == data.id).first()
         if notif:
+            ensure_bot_accessible(notif.bot_id, db, admin)
             notif.read = True
             db.commit()
         return {"status": "ok"}
@@ -881,6 +941,7 @@ async def delete_notification(
     notif = db.query(Notification).filter(Notification.id == notification_id).first()
     if not notif:
         raise HTTPException(status_code=404, detail="Notification not found")
+    ensure_bot_accessible(notif.bot_id, db, admin)
     db.delete(notif)
     db.commit()
     return {"status": "deleted"}
@@ -894,7 +955,12 @@ async def delete_all_notifications(
 ):
     query = db.query(Notification)
     if bot_id:
+        ensure_bot_accessible(bot_id, db, admin)
         query = query.filter(Notification.bot_id == bot_id)
+    else:
+        ids = owned_bot_ids(db, admin)
+        if ids is not None:
+            query = query.filter(Notification.bot_id.in_(ids))
     count = query.delete()
     db.commit()
     return {"status": "deleted", "count": count}
