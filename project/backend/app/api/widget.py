@@ -13,6 +13,7 @@ from app.models.schemas import WidgetConfigPublic, WidgetConfigResponse, WidgetC
 from app.rate_limiter import limiter
 from app.services.auth import get_current_admin
 from app.services.domain_check import get_request_origin, is_origin_allowed
+from app.services.ownership import ensure_bot_accessible, get_owned_bot, team_root_id
 
 router = APIRouter(prefix="/widget")
 
@@ -119,9 +120,7 @@ async def get_widget_config_full(
     bot_id: str, db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
-    config = db.query(BotConfig).filter(BotConfig.bot_id == bot_id).first()
-    if not config:
-        raise HTTPException(status_code=404, detail="Config not found")
+    config = get_owned_bot(bot_id, db, admin)
     return _config_to_full(config)
 
 
@@ -132,9 +131,12 @@ async def update_widget_config(
 ):
     config = db.query(BotConfig).filter(BotConfig.bot_id == bot_id).first()
     if not config:
-        config = BotConfig(bot_id=bot_id)
+        config = BotConfig(bot_id=bot_id, owner_id=team_root_id(admin))
         db.add(config)
+    else:
+        ensure_bot_accessible(bot_id, db, admin)
 
+    # Only fields present in the request change. An empty string clears optional values
     if data.welcome_message is not None:
         config.welcome_message = data.welcome_message
     if data.bot_name is not None:
@@ -220,6 +222,8 @@ async def upload_avatar(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
+    ensure_bot_accessible(bot_id, db, admin)
+
     # SVG can contain scripts
     if file.content_type == "image/svg+xml":
         raise HTTPException(status_code=400, detail="SVG nu este permis (risc XSS)")
@@ -241,6 +245,7 @@ async def upload_avatar(
 
     allowed_formats = {"PNG", "JPEG", "GIF", "WEBP"}
     format_to_ext = {"PNG": ".png", "JPEG": ".jpg", "GIF": ".gif", "WEBP": ".webp"}
+    # verify() leaves the image unusable, so it has to be opened again
     img_reopened = Image.open(io.BytesIO(contents))
 
     if img_reopened.format not in allowed_formats:
@@ -273,7 +278,7 @@ async def upload_avatar(
 
     avatar_url = f"/static/avatars/{filename}"
     if not config:
-        config = BotConfig(bot_id=bot_id, avatar_url=avatar_url)
+        config = BotConfig(bot_id=bot_id, avatar_url=avatar_url, owner_id=team_root_id(admin))
         db.add(config)
     else:
         config.avatar_url = avatar_url
@@ -287,9 +292,7 @@ async def delete_avatar(
     bot_id: str, db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
-    config = db.query(BotConfig).filter(BotConfig.bot_id == bot_id).first()
-    if not config:
-        raise HTTPException(status_code=404, detail="Config not found")
+    config = get_owned_bot(bot_id, db, admin)
 
     if config.avatar_url:
         old_filename = config.avatar_url.split("/")[-1]
