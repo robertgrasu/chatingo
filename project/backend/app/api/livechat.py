@@ -1,5 +1,3 @@
-"""Admin REST endpoints for live chat. Real-time traffic goes through ws_operator."""
-
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +9,7 @@ from app.models.database import (
 from app.models.schemas import ContactSubmissionListResponse, ContactSubmissionOut
 from app.services.auth import get_current_admin
 from app.services.connection_manager import manager
+from app.services.ownership import ensure_bot_accessible, owned_bot_ids
 
 router = APIRouter(prefix="/admin/livechat")
 
@@ -20,13 +19,11 @@ async def get_live_conversations(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
-    conversations = (
-        db.query(Conversation)
-        .filter(Conversation.status.in_(["waiting", "live", "closed"]))
-        .order_by(Conversation.last_message_at.desc())
-        .limit(50)
-        .all()
-    )
+    ids = owned_bot_ids(db, admin)
+    query = db.query(Conversation).filter(Conversation.status.in_(["waiting", "live", "closed"]))
+    if ids is not None:
+        query = query.filter(Conversation.bot_id.in_(ids))
+    conversations = query.order_by(Conversation.last_message_at.desc()).limit(50).all()
 
     items = []
     for conv in conversations:
@@ -60,6 +57,7 @@ async def get_conversation_messages(
     conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversatie negasita")
+    ensure_bot_accessible(conversation.bot_id, db, admin)
 
     messages = (
         db.query(Message)
@@ -133,12 +131,11 @@ async def get_contact_submissions(
     db: Session = Depends(get_db),
     admin: AdminUser = Depends(get_current_admin),
 ):
-    submissions = (
-        db.query(ContactSubmission)
-        .order_by(ContactSubmission.created_at.desc())
-        .limit(100)
-        .all()
-    )
+    ids = owned_bot_ids(db, admin)
+    query = db.query(ContactSubmission)
+    if ids is not None:
+        query = query.filter(ContactSubmission.bot_id.in_(ids))
+    submissions = query.order_by(ContactSubmission.created_at.desc()).limit(100).all()
 
     return ContactSubmissionListResponse(
         items=[
@@ -168,6 +165,7 @@ async def mark_contact_read(
     submission = db.query(ContactSubmission).filter(ContactSubmission.id == contact_id).first()
     if not submission:
         raise HTTPException(status_code=404, detail="Formular negasit")
+    ensure_bot_accessible(submission.bot_id, db, admin)
     submission.status = "read"
     db.commit()
     return {"status": "ok"}
@@ -182,6 +180,7 @@ async def delete_contact(
     submission = db.query(ContactSubmission).filter(ContactSubmission.id == contact_id).first()
     if not submission:
         raise HTTPException(status_code=404, detail="Formular negasit")
+    ensure_bot_accessible(submission.bot_id, db, admin)
     db.delete(submission)
     db.commit()
     return {"status": "deleted"}
