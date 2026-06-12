@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useBot } from '../BotContext';
-import { createBot, deleteBot } from '../api';
+import { createBot, deleteBot, isDemoError } from '../api';
 import { useToast } from '../ToastContext';
 import PageHeader from '../components/PageHeader';
 import ConfirmModal from '../components/ConfirmModal';
@@ -25,7 +25,8 @@ export default function Bots() {
       refreshBots();
       setShowCreate(false);
       setForm({ bot_name: '', welcome_message: 'Buna! Cu ce te pot ajuta?', primary_color: '#6366f1' });
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la crearea botului', 'error');
     } finally {
       setCreating(false);
@@ -43,7 +44,8 @@ export default function Bots() {
         if (remaining.length > 0) selectBot(remaining[0].bot_id);
       }
       refreshBots();
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la stergerea botului', 'error');
     } finally {
       setDeleting(false);
