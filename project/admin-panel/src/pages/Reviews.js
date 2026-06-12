@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { getFeedback, deleteFeedback, getConversation, getWidgetConfig, updateWidgetConfig } from '../api';
+import { getFeedback, deleteFeedback, getConversation, getWidgetConfig, updateWidgetConfig, isDemoError } from '../api';
 import { useBot } from '../BotContext';
 import { useToast } from '../ToastContext';
 import PageHeader from '../components/PageHeader';
@@ -52,7 +52,8 @@ export default function Reviews() {
     try {
       await updateWidgetConfig({ enable_reviews: next }, selectedBotId);
       addToast(next ? 'Recenzii activate' : 'Recenzii dezactivate', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) { setEnabled(!next); return; }
       setEnabled(!next);
       addToast('Eroare la salvare.', 'error');
     }
@@ -88,7 +89,8 @@ export default function Reviews() {
         setDetail(null);
       }
       loadFeedback();
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la stergere', 'error');
     }
   };
@@ -96,6 +98,7 @@ export default function Reviews() {
   const avgRating = data?.average_rating || 0;
   const totalRatings = data?.total_ratings || 0;
   const distribution = data?.rating_distribution || {};
+  // 4 and 5 stars count as satisfied
   const satisfied = ((distribution['4'] || 0) + (distribution['5'] || 0));
   const satisfactionPct = totalRatings > 0 ? Math.round((satisfied / totalRatings) * 100) : 0;
 
