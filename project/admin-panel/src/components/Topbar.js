@@ -378,8 +378,8 @@ export default function Topbar({ sidebarCollapsed }) {
                             <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{notif.title}</p>
                             {!notif.read && <span className="w-1.5 h-1.5 bg-primary rounded-full flex-shrink-0" />}
                           </div>
-                          <p className="text-xs text-gray-400 mt-0.5 truncate">{notif.desc}</p>
-                          <p className="text-[10px] text-gray-300 dark:text-gray-600 mt-1">{timeAgo(notif.time)}</p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 truncate">{notif.desc}</p>
+                          <p className="text-[10px] text-gray-400 dark:text-gray-600 mt-1">{timeAgo(notif.time)}</p>
                         </div>
                       </button>
                       );
@@ -414,8 +414,13 @@ export default function Topbar({ sidebarCollapsed }) {
                 )}
               </div>
               <div className="text-left hidden sm:block">
-                <p className="text-sm font-medium text-gray-900 dark:text-white leading-tight">{profileName}</p>
-                <p className="text-[10px] text-gray-400 leading-tight">Administrator</p>
+                <p className="text-sm font-medium text-gray-900 dark:text-white leading-tight flex items-center gap-1.5">
+                  {profileName}
+                  {user?.role === 'demo' && (
+                    <span className="text-[9px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 px-1.5 py-0.5 rounded uppercase tracking-wide">Demo</span>
+                  )}
+                </p>
+                {user?.role !== 'demo' && <p className="text-[10px] text-gray-400 leading-tight capitalize">{user?.role || 'admin'}</p>}
               </div>
               <svg className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-200 ${profileOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
