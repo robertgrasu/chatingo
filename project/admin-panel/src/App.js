@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { BrowserRouter, Route, Routes, Navigate, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from './ThemeContext';
-import { ToastProvider } from './ToastContext';
+import { ToastProvider, useToast } from './ToastContext';
 import { BotProvider } from './BotContext';
 import { AuthProvider, useAuth } from './AuthContext';
 import { NotificationProvider } from './NotificationContext';
-import { setAuthHelpers } from './api';
+import { setAuthHelpers, setDemoHelper } from './api';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import Dashboard from './pages/Dashboard';
@@ -33,9 +33,11 @@ function ProtectedRoute({ children }) {
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 }
 
+// Hands the auth state to the axios client, which lives outside React
 function AuthWiring({ children }) {
-  const { accessToken, refreshAccessToken, logout } = useAuth();
+  const { accessToken, refreshAccessToken, logout, user } = useAuth();
   const navigate = useNavigate();
+  const { addToast } = useToast();
 
   const getToken = useCallback(() => accessToken, [accessToken]);
   const onFailure = useCallback(() => {
@@ -46,6 +48,11 @@ function AuthWiring({ children }) {
   useEffect(() => {
     setAuthHelpers(getToken, refreshAccessToken, onFailure);
   }, [getToken, refreshAccessToken, onFailure]);
+
+  useEffect(() => {
+    const isDemo = user?.role === 'demo';
+    setDemoHelper(isDemo, isDemo ? () => addToast('Cont demo - modificările nu sunt permise', 'info') : null);
+  }, [user, addToast]);
 
   return children;
 }
