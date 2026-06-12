@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { useToast } from '../ToastContext';
 import { useAuth } from '../AuthContext';
-import { updateProfile } from '../api';
+import { updateProfile, isDemoError } from '../api';
 
 function Section({ title, subtitle, icon, children }) {
   return (
@@ -24,7 +24,7 @@ function Section({ title, subtitle, icon, children }) {
   );
 }
 
-function InputField({ label, value, onChange, type = 'text', placeholder, disabled, helper }) {
+function InputField({ label, value, onChange, type = 'text', placeholder, disabled, helper, autoComplete = 'off' }) {
   return (
     <div>
       <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">{label}</label>
@@ -34,6 +34,7 @@ function InputField({ label, value, onChange, type = 'text', placeholder, disabl
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         disabled={disabled}
+        autoComplete={autoComplete}
         className="w-full px-3 py-2 bg-gray-50 dark:bg-dark border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
       />
       {helper && <p className="text-[11px] text-gray-400 mt-1">{helper}</p>}
@@ -65,6 +66,7 @@ export default function AccountSettings() {
       });
       addToast('Profil actualizat!', 'success');
     } catch (err) {
+      if (isDemoError(err)) return;
       addToast(err.response?.data?.detail || 'Eroare la salvare.', 'error');
     } finally {
       setSavingProfile(false);
@@ -72,6 +74,10 @@ export default function AccountSettings() {
   };
 
   const savePassword = async () => {
+    if (user?.role === 'demo') {
+      addToast('Cont demo - modificările nu sunt permise', 'info');
+      return;
+    }
     if (!passwords.current) {
       addToast('Introdu parola curenta.', 'error');
       return;
@@ -90,6 +96,7 @@ export default function AccountSettings() {
       addToast('Parola schimbata! Te rugam sa te autentifici din nou.', 'success');
       navigate('/login', { replace: true });
     } catch (err) {
+      if (isDemoError(err)) return;
       addToast(err.response?.data?.detail || 'Eroare la schimbarea parolei.', 'error');
     } finally {
       setSavingPassword(false);
@@ -227,6 +234,7 @@ export default function AccountSettings() {
                 value={passwords.current}
                 onChange={(v) => setPasswords((p) => ({ ...p, current: v }))}
                 placeholder="••••••••"
+                autoComplete="current-password"
               />
               <InputField
                 label="Parola Noua"
@@ -234,6 +242,7 @@ export default function AccountSettings() {
                 value={passwords.newPass}
                 onChange={(v) => setPasswords((p) => ({ ...p, newPass: v }))}
                 placeholder="••••••••"
+                autoComplete="new-password"
               />
               <InputField
                 label="Confirma Parola"
@@ -241,6 +250,7 @@ export default function AccountSettings() {
                 value={passwords.confirm}
                 onChange={(v) => setPasswords((p) => ({ ...p, confirm: v }))}
                 placeholder="••••••••"
+                autoComplete="new-password"
               />
             </div>
             <div className="mt-4 p-3 bg-amber-50 dark:bg-amber-500/5 border border-amber-200 dark:border-amber-500/20 rounded-lg">
