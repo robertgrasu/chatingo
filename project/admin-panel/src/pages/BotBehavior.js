@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getWidgetConfig, updateWidgetConfig } from '../api';
+import { getWidgetConfig, updateWidgetConfig, isDemoError } from '../api';
 import { useToast } from '../ToastContext';
 import { useBot } from '../BotContext';
 
@@ -80,6 +80,7 @@ export default function BotBehavior() {
     try {
       await updateWidgetConfig(
         {
+          // The default prompt is saved as empty, so the bot keeps following the server default even if it changes later
           system_prompt: systemPrompt === DEFAULT_PROMPT ? '' : systemPrompt,
           response_style: responseStyle,
           temperature,
@@ -90,7 +91,8 @@ export default function BotBehavior() {
         selectedBotId
       );
       addToast('Configurarea a fost salvata!', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la salvare.', 'error');
     } finally {
       setSaving(false);
@@ -103,7 +105,7 @@ export default function BotBehavior() {
   if (loading) {
     return (
       <div className="animate-page-enter">
-        <div className="mb-4"><h1 className="text-xl font-bold text-gray-900 dark:text-white">Comportament AI</h1></div>
+        <div className="mb-4"><h1 className="text-xl font-bold text-gray-900 dark:text-white">Comportament Bot</h1></div>
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="bg-white dark:bg-dark-light rounded-xl border-2 border-gray-100 dark:border-gray-800 h-24 animate-pulse" />
@@ -117,7 +119,7 @@ export default function BotBehavior() {
     <div className="animate-page-enter">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h1 className="text-xl font-bold text-gray-900 dark:text-white tracking-tight">Comportament AI</h1>
+          <h1 className="text-xl font-bold text-gray-900 dark:text-white tracking-tight">Comportament Bot</h1>
           <p className="text-xs text-gray-400 mt-0.5">Personalizeaza cum raspunde botul</p>
         </div>
         <button
@@ -150,7 +152,7 @@ export default function BotBehavior() {
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
             rows={6}
-            className="w-full px-3 py-2 rounded-lg border-2 border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-dark text-xs text-gray-900 dark:text-white focus:outline-none focus:border-primary/40 transition-colors resize-y font-mono leading-relaxed"
+            className="w-full px-3 py-2 rounded-lg border-2 border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-dark text-xs text-gray-900 dark:text-white focus:outline-none focus:border-primary/40 transition-colors resize-y font-mono leading-relaxed min-h-[220px]"
           />
           <p className="text-[10px] text-gray-400 mt-1.5">
             Foloseste <code className="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-primary text-[10px]">{'{context}'}</code> unde vrei contextul din Knowledge Base.
