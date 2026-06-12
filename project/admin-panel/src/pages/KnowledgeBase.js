@@ -12,6 +12,7 @@ import {
   updateCategory,
   updateDocument,
   uploadDocument,
+  isDemoError,
 } from '../api';
 import PageHeader from '../components/PageHeader';
 import ConfirmModal from '../components/ConfirmModal';
@@ -113,10 +114,12 @@ export default function KnowledgeBase() {
       title: 'Sterge categoria',
       message: 'Sigur vrei sa stergi aceasta categorie si toate documentele asociate? Aceasta actiune nu poate fi anulata.',
       onConfirm: async () => {
-        await deleteCategory(id);
-        if (selectedCat === id) setSelectedCat('all');
-        refresh();
-        addToast('Categorie stearsa.', 'success');
+        try {
+          await deleteCategory(id);
+          if (selectedCat === id) setSelectedCat('all');
+          refresh();
+          addToast('Categorie stearsa.', 'success');
+        } catch (err) { if (!isDemoError(err)) addToast('Eroare la stergere.', 'error'); }
       },
     });
   };
@@ -143,7 +146,8 @@ export default function KnowledgeBase() {
       setShowAddPanel(false);
       refresh();
       addToast('Document uploadat cu succes!', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la upload. Incearca din nou.', 'error');
     } finally {
       setUploading(false);
@@ -165,7 +169,8 @@ export default function KnowledgeBase() {
       setShowAddPanel(false);
       refresh();
       addToast('Document creat cu succes!', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la creare. Incearca din nou.', 'error');
     } finally {
       setCreating(false);
@@ -203,7 +208,8 @@ export default function KnowledgeBase() {
       setEditDoc(null);
       refresh();
       addToast('Document salvat cu succes!', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la salvare.', 'error');
     } finally {
       setSaving(false);
@@ -216,10 +222,12 @@ export default function KnowledgeBase() {
       title: 'Sterge documentul',
       message: 'Sigur vrei sa stergi acest document? Aceasta actiune nu poate fi anulata.',
       onConfirm: async () => {
-        await deleteDocument(id);
-        if (editDoc?.id === id) setEditDoc(null);
-        refresh();
-        addToast('Document sters.', 'success');
+        try {
+          await deleteDocument(id);
+          if (editDoc?.id === id) setEditDoc(null);
+          refresh();
+          addToast('Document sters.', 'success');
+        } catch (err) { if (!isDemoError(err)) addToast('Eroare la stergere.', 'error'); }
       },
     });
   };
@@ -240,8 +248,8 @@ export default function KnowledgeBase() {
   return (
     <div className="animate-page-enter">
       <PageHeader
-        title="Knowledge Base"
-        subtitle="Gestioneaza categoriile si documentele pentru chatbot."
+        title="Bază de Cunoștințe"
+        subtitle="Gestionează informațiile pe care botul le folosește când răspunde."
         action={
           <button
             onClick={() => { setShowAddPanel(!showAddPanel); setError(''); }}
