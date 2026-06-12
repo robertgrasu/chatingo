@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { getUsers, createUser, updateUser, deleteUser, resetUserPassword } from '../api';
+import ReactDOM from 'react-dom';
+import { getUsers, createUser, updateUser, deleteUser, resetUserPassword, isDemoError } from '../api';
 import { useAuth } from '../AuthContext';
 import { useToast } from '../ToastContext';
 import PageHeader from '../components/PageHeader';
@@ -7,6 +8,7 @@ import { timeAgo } from '../utils';
 
 export default function UserManagement() {
   const { user: currentUser } = useAuth();
+  const isDemo = currentUser?.role === 'demo';
   const { addToast } = useToast();
 
   const [users, setUsers] = useState([]);
@@ -43,7 +45,9 @@ export default function UserManagement() {
 
   const handleSave = async () => {
     if (!form.username.trim()) { addToast('Username obligatoriu', 'error'); return; }
-    if (!editUser && form.password.length < 6) { addToast('Parola minim 6 caractere', 'error'); return; }
+    // The API allows 4 characters for demo accounts, the panel asks for 6 for everyone else
+    const minPass = form.role === 'demo' ? 4 : 6;
+    if (!editUser && form.password.length < minPass) { addToast(`Parola minim ${minPass} caractere`, 'error'); return; }
 
     setSaving(true);
     try {
@@ -66,7 +70,11 @@ export default function UserManagement() {
       setShowModal(false);
       loadUsers();
     } catch (err) {
-      addToast(err.response?.data?.detail || 'Eroare', 'error');
+      if (isDemoError(err)) return;
+      const detail = err.response?.data?.detail;
+      // FastAPI validation errors arrive as a list
+      const msg = Array.isArray(detail) ? detail.map(d => d.msg).join(', ') : (detail || 'Eroare');
+      addToast(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -78,6 +86,7 @@ export default function UserManagement() {
       addToast(u.is_active ? 'Cont dezactivat' : 'Cont activat', 'success');
       loadUsers();
     } catch (err) {
+      if (isDemoError(err)) return;
       addToast(err.response?.data?.detail || 'Eroare', 'error');
     }
   };
@@ -88,18 +97,21 @@ export default function UserManagement() {
       addToast('Utilizator sters', 'success');
       loadUsers();
     } catch (err) {
+      if (isDemoError(err)) return;
       addToast(err.response?.data?.detail || 'Eroare', 'error');
     }
   };
 
   const handleResetPassword = async () => {
-    if (resetPassword.length < 6) { addToast('Parola minim 6 caractere', 'error'); return; }
+    const minLen = showResetModal?.role === 'demo' ? 4 : 6;
+    if (resetPassword.length < minLen) { addToast(`Parola minim ${minLen} caractere`, 'error'); return; }
     try {
       await resetUserPassword(showResetModal.id, resetPassword);
       addToast('Parola resetata!', 'success');
       setShowResetModal(null);
       setResetPassword('');
     } catch (err) {
+      if (isDemoError(err)) return;
       addToast(err.response?.data?.detail || 'Eroare', 'error');
     }
   };
@@ -109,7 +121,7 @@ export default function UserManagement() {
       <PageHeader
         title="Utilizatori"
         subtitle="Gestioneaza conturile de administrator"
-        action={
+        action={!isDemo && (
           <button
             onClick={openCreate}
             className="px-4 py-2 bg-primary hover:bg-primary-600 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2"
@@ -119,7 +131,7 @@ export default function UserManagement() {
             </svg>
             Utilizator Nou
           </button>
-        }
+        )}
       />
 
       <div className="bg-white dark:bg-dark-light rounded-xl border-2 border-gray-100 dark:border-gray-800 overflow-hidden">
@@ -132,7 +144,7 @@ export default function UserManagement() {
                 <th className="text-left px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
                 <th className="text-left px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Ultima autentificare</th>
                 <th className="text-left px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Creat</th>
-                <th className="text-right px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actiuni</th>
+                {!isDemo && <th className="text-right px-5 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actiuni</th>}
               </tr>
             </thead>
             <tbody>
@@ -153,7 +165,7 @@ export default function UserManagement() {
                   </td>
                 </tr>
               ) : (
-                users.map((u) => {
+                (isDemo ? users.filter(u => u.id === currentUser?.id) : users).map((u) => {
                   const isSelf = u.id === currentUser?.id;
                   return (
                     <tr key={u.id} className="border-b border-gray-50 dark:border-gray-800 hover:bg-gray-50/50 dark:hover:bg-gray-800/30 transition-colors">
@@ -196,7 +208,7 @@ export default function UserManagement() {
                       <td className="px-5 py-3.5 text-xs text-gray-500 dark:text-gray-400">
                         {timeAgo(u.created_at)}
                       </td>
-                      <td className="px-5 py-3.5">
+                      {!isDemo && <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1">
                           <button
                             onClick={() => openEdit(u)}
@@ -247,7 +259,7 @@ export default function UserManagement() {
                             </>
                           )}
                         </div>
-                      </td>
+                      </td>}
                     </tr>
                   );
                 })
@@ -257,7 +269,7 @@ export default function UserManagement() {
         </div>
       </div>
 
-      {showModal && (
+      {showModal && ReactDOM.createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setShowModal(false)}>
           <div className="bg-white dark:bg-dark-light rounded-xl border-2 border-gray-100 dark:border-gray-800 w-full max-w-md mx-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
@@ -277,6 +289,7 @@ export default function UserManagement() {
                   value={form.username}
                   onChange={(e) => setForm(f => ({ ...f, username: e.target.value }))}
                   placeholder="admin2"
+                  autoComplete="off"
                   className="w-full px-3 py-2 bg-gray-50 dark:bg-dark border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
                 />
               </div>
@@ -287,6 +300,7 @@ export default function UserManagement() {
                   value={form.email}
                   onChange={(e) => setForm(f => ({ ...f, email: e.target.value }))}
                   placeholder="admin@exemplu.com"
+                  autoComplete="off"
                   className="w-full px-3 py-2 bg-gray-50 dark:bg-dark border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
                 />
               </div>
@@ -298,6 +312,7 @@ export default function UserManagement() {
                     value={form.password}
                     onChange={(e) => setForm(f => ({ ...f, password: e.target.value }))}
                     placeholder="Minim 6 caractere"
+                    autoComplete="new-password"
                     className="w-full px-3 py-2 bg-gray-50 dark:bg-dark border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
                   />
                 </div>
@@ -312,6 +327,7 @@ export default function UserManagement() {
                   <option value="admin">Admin</option>
                   <option value="operator">Operator</option>
                   <option value="viewer">Viewer</option>
+                  <option value="demo">Demo</option>
                 </select>
               </div>
             </div>
@@ -337,10 +353,11 @@ export default function UserManagement() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {showResetModal && (
+      {showResetModal && ReactDOM.createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setShowResetModal(null)}>
           <div className="bg-white dark:bg-dark-light rounded-xl border-2 border-gray-100 dark:border-gray-800 w-full max-w-sm mx-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800">
@@ -354,7 +371,8 @@ export default function UserManagement() {
                 type="password"
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
-                placeholder="Minim 6 caractere"
+                placeholder={showResetModal?.role === 'demo' ? 'Minim 4 caractere' : 'Minim 6 caractere'}
+                autoComplete="new-password"
                 className="w-full px-3 py-2 bg-gray-50 dark:bg-dark border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
                 onKeyDown={(e) => e.key === 'Enter' && handleResetPassword()}
               />
@@ -375,7 +393,8 @@ export default function UserManagement() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
