@@ -8,6 +8,8 @@ const api = axios.create({ baseURL: `${API_URL}/api` });
 let _getAccessToken = () => null;
 let _refreshAccessToken = () => Promise.resolve(null);
 let _onAuthFailure = () => {};
+let _isDemo = false;
+let _onDemoBlock = null;
 
 export function setAuthHelpers(getToken, refreshToken, onFailure) {
   _getAccessToken = getToken;
@@ -15,10 +17,29 @@ export function setAuthHelpers(getToken, refreshToken, onFailure) {
   _onAuthFailure = onFailure;
 }
 
+export function setDemoHelper(isDemo, onBlock) {
+  _isDemo = isDemo;
+  _onDemoBlock = onBlock;
+}
+
+export function isDemoError(err) {
+  return !!err?.isDemoBlock;
+}
+
 api.interceptors.request.use((config) => {
   const token = _getAccessToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  // Demo writes are stopped here with a friendly message. The backend rejects them anyway
+  if (_isDemo && config.method && config.method.toLowerCase() !== 'get') {
+    if (_onDemoBlock) _onDemoBlock();
+    const err = Object.assign(new Error('Demo block'), {
+      isDemoBlock: true,
+      response: { status: 403, data: { detail: 'Cont demo - modificările nu sunt permise' } },
+      isAxiosError: true,
+    });
+    return Promise.reject(err);
   }
   return config;
 });
@@ -42,6 +63,7 @@ const processQueue = (token) => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
+    if (error.isDemoBlock) return Promise.reject(error);
     const originalRequest = error.config;
 
     if (error.response?.status === 401 && !originalRequest._retry) {
