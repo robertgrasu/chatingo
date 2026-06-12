@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getWidgetConfig, updateWidgetConfig } from '../api';
+import { getWidgetConfig, updateWidgetConfig, isDemoError } from '../api';
 import PageHeader from '../components/PageHeader';
 import { useToast } from '../ToastContext';
 import { useBot } from '../BotContext';
@@ -17,6 +17,7 @@ export default function QuickReplies() {
   const { addToast } = useToast();
   const { selectedBotId } = useBot();
 
+  // The saved JSON decides the mode, a list of strings or a list of categories
   useEffect(() => {
     getWidgetConfig(selectedBotId).then((res) => {
       setConfig(res.data);
@@ -66,7 +67,8 @@ export default function QuickReplies() {
       }
       await updateWidgetConfig({ quick_replies: data }, selectedBotId);
       addToast('Raspunsurile rapide au fost salvate!', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) return;
       addToast('Eroare la salvare.', 'error');
     } finally {
       setSaving(false);
@@ -131,7 +133,8 @@ export default function QuickReplies() {
     try {
       await updateWidgetConfig({ enable_quick_replies: next }, selectedBotId);
       addToast(next ? 'Raspunsuri rapide activate' : 'Raspunsuri rapide dezactivate', 'success');
-    } catch {
+    } catch (err) {
+      if (isDemoError(err)) { setEnabled(!next); return; }
       setEnabled(!next);
       addToast('Eroare la salvare.', 'error');
     }
