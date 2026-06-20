@@ -1,14 +1,58 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useAuth } from '../AuthContext';
 import { useBot } from '../BotContext';
 import { useToast } from '../ToastContext';
 import {
   connectOperatorWs, getLiveChatConversations, getLiveChatMessages,
-  getContactSubmissions, markContactRead, deleteContact,
+  getContactSubmissions, markContactRead, deleteContact, isDemoError,
 } from '../api';
 import PageHeader from '../components/PageHeader';
 import { timeAgo } from '../utils';
 
+function parseInline(text) {
+  const parts = [];
+  // ** is matched before * so bold isn't read as two italics
+  const re = /(\*\*(.+?)\*\*|\*(.+?)\*)/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    if (m[2]) parts.push(<strong key={`b${m.index}`} style={{ fontWeight: 600 }}>{m[2]}</strong>);
+    else if (m[3]) parts.push(<em key={`i${m.index}`}>{m[3]}</em>);
+    last = re.lastIndex;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts.length > 0 ? parts : text;
+}
+
+// Renders the bit of markdown the model uses, which is lists, bold and italic
+function renderMarkdown(content) {
+  if (!content) return null;
+  const lines = content.split('\n');
+  const result = [];
+  let items = [], listType = null;
+  const flush = () => {
+    if (!items.length) return;
+    const Tag = listType === 'ol' ? 'ol' : 'ul';
+    result.push(
+      <Tag key={`l${result.length}`} style={{ margin: '4px 0', paddingLeft: '18px', listStyleType: listType === 'ol' ? 'decimal' : 'disc' }}>
+        {items.map((it, i) => <li key={i} style={{ marginBottom: '2px' }}>{parseInline(it)}</li>)}
+      </Tag>
+    );
+    items = []; listType = null;
+  };
+  lines.forEach((line, idx) => {
+    const t = line.trim();
+    const ol = t.match(/^\d+[.)]\s+(.+)/);
+    const ul = t.match(/^[-*]\s+(.+)/);
+    if (ol) { if (listType !== 'ol') flush(); listType = 'ol'; items.push(ol[1]); }
+    else if (ul) { if (listType !== 'ul') flush(); listType = 'ul'; items.push(ul[1]); }
+    else { flush(); result.push(t === '' ? <div key={`s${idx}`} style={{ height: '6px' }} /> : <div key={`p${idx}`}>{parseInline(t)}</div>); }
+  });
+  flush();
+  return result;
+}
+
+// The backend sends UTC without the Z suffix, so the browser would read it as local time
 function toUTC(dateStr) {
   if (!dateStr) return null;
   let s = String(dateStr);
@@ -117,6 +161,7 @@ export default function LiveChat() {
         playNotificationSound();
         break;
 
+      // Hide the indicator after 3 s without a new typing event
       case 'visitor_typing':
         setVisitorTyping(true);
         clearTimeout(visitorTypingTimeout.current);
@@ -286,7 +331,7 @@ export default function LiveChat() {
     try {
       await markContactRead(id);
       setContacts(prev => prev.map(c => c.id === id ? { ...c, status: 'read' } : c));
-    } catch { addToast('Eroare', 'error'); }
+    } catch (err) { if (!isDemoError(err)) addToast('Eroare', 'error'); }
   };
 
   const handleDeleteContact = async (id) => {
@@ -295,7 +340,7 @@ export default function LiveChat() {
       setContacts(prev => prev.filter(c => c.id !== id));
       if (selectedContact?.id === id) setSelectedContact(null);
       addToast('Formular sters', 'success');
-    } catch { addToast('Eroare la stergere', 'error'); }
+    } catch (err) { if (!isDemoError(err)) addToast('Eroare la stergere', 'error'); }
   };
 
   const filteredConvs = conversations.filter(c => !currentBot || c.bot_id === currentBot.bot_id);
@@ -777,7 +822,7 @@ function ChatMessage({ msg }) {
             {isOperator ? 'Tu (Operator)' : 'Bot AI'}
           </div>
         )}
-        <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{msg.content}</div>
+        <div style={{ wordBreak: 'break-word' }}>{renderMarkdown(msg.content)}</div>
         <div className={`text-[10px] mt-1 ${
           isUser ? 'text-gray-400' : isOperator ? 'text-indigo-200' : 'text-blue-400'
         }`}>
