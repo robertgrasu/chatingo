@@ -1,11 +1,54 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { getConversations, getConversation, deleteConversation, deleteAllConversations } from '../api';
+import { getConversations, getConversation, deleteConversation, deleteAllConversations, isDemoError } from '../api';
 import PageHeader from '../components/PageHeader';
 import ConfirmModal from '../components/ConfirmModal';
 import { ConversationSkeleton, MessageSkeleton } from '../components/Skeleton';
 import { useToast } from '../ToastContext';
 import { useBot } from '../BotContext';
 import { timeAgo, formatDateTime, formatTime } from '../utils';
+
+function parseInline(text) {
+  const parts = [];
+  // ** is matched before * so bold isn't read as two italics
+  const re = /(\*\*(.+?)\*\*|\*(.+?)\*)/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    if (m[2]) parts.push(<strong key={`b${m.index}`} style={{ fontWeight: 600 }}>{m[2]}</strong>);
+    else if (m[3]) parts.push(<em key={`i${m.index}`}>{m[3]}</em>);
+    last = re.lastIndex;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts.length > 0 ? parts : text;
+}
+
+// Renders the bit of markdown the model uses, which is lists, bold and italic
+function renderMarkdown(content) {
+  if (!content) return null;
+  const lines = content.split('\n');
+  const result = [];
+  let items = [], listType = null;
+  const flush = () => {
+    if (!items.length) return;
+    const Tag = listType === 'ol' ? 'ol' : 'ul';
+    result.push(
+      <Tag key={`l${result.length}`} style={{ margin: '4px 0', paddingLeft: '18px', listStyleType: listType === 'ol' ? 'decimal' : 'disc' }}>
+        {items.map((it, i) => <li key={i} style={{ marginBottom: '2px' }}>{parseInline(it)}</li>)}
+      </Tag>
+    );
+    items = []; listType = null;
+  };
+  lines.forEach((line, idx) => {
+    const t = line.trim();
+    const ol = t.match(/^\d+[.)]\s+(.+)/);
+    const ul = t.match(/^[-*]\s+(.+)/);
+    if (ol) { if (listType !== 'ol') flush(); listType = 'ol'; items.push(ol[1]); }
+    else if (ul) { if (listType !== 'ul') flush(); listType = 'ul'; items.push(ul[1]); }
+    else { flush(); result.push(t === '' ? <div key={`s${idx}`} style={{ height: '6px' }} /> : <div key={`p${idx}`}>{parseInline(t)}</div>); }
+  });
+  flush();
+  return result;
+}
 
 const PER_PAGE_OPTIONS = [15, 30, 50];
 
@@ -67,13 +110,12 @@ export default function Conversations() {
       title: 'Sterge conversatia',
       message: 'Sigur vrei sa stergi aceasta conversatie? Aceasta actiune nu poate fi anulata.',
       onConfirm: async () => {
-        await deleteConversation(id);
-        if (selected === id) {
-          setSelected(null);
-          setDetail(null);
-        }
-        addToast('Conversatie stearsa.', 'success');
-        loadConversations();
+        try {
+          await deleteConversation(id);
+          if (selected === id) { setSelected(null); setDetail(null); }
+          addToast('Conversatie stearsa.', 'success');
+          loadConversations();
+        } catch (err) { if (!isDemoError(err)) addToast('Eroare la stergere.', 'error'); }
       },
     });
   };
@@ -84,12 +126,12 @@ export default function Conversations() {
       title: 'Sterge TOATE conversatiile',
       message: `Sigur vrei sa stergi toate cele ${totalItems} conversatii? Aceasta actiune nu poate fi anulata.`,
       onConfirm: async () => {
-        await deleteAllConversations(selectedBotId);
-        setSelected(null);
-        setDetail(null);
-        addToast('Toate conversatiile au fost sterse.', 'success');
-        setPage(1);
-        loadConversations();
+        try {
+          await deleteAllConversations(selectedBotId);
+          setSelected(null); setDetail(null);
+          addToast('Toate conversatiile au fost sterse.', 'success');
+          setPage(1); loadConversations();
+        } catch (err) { if (!isDemoError(err)) addToast('Eroare la stergere.', 'error'); }
       },
     });
   };
@@ -329,7 +371,7 @@ export default function Conversations() {
                           style={{ maxHeight: '200px' }}
                         />
                       )}
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                      <div className="text-sm leading-relaxed" style={{ wordBreak: 'break-word' }}>{renderMarkdown(msg.content)}</div>
                       <p className={`text-[10px] mt-1 ${
                         msg.role === 'user' ? 'text-white/50' : 'text-gray-400'
                       }`}>
